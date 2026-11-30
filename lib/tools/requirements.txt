@@ -1,0 +1,5 @@
+# Host toolchain. Pin exact versions before the first release.
+# The lab wrapper installs these into ~/.local/share/adcs-lab/venv.
+certipy-ad
+impacket
+netexec

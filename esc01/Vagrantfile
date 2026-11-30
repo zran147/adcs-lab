@@ -1,0 +1,69 @@
+# ESC1 — enrollee-supplied subject for client authentication.
+#
+# Boot order matters: root -> dc -> ca -> ws. The `./lab` wrapper enforces it;
+# a bare `vagrant up` may start them in definition order.
+
+require_relative "../lib/vagrant/common"
+
+Vagrant.configure("2") do |config|
+  if AdcsLab::PROVIDER == "libvirt"
+    config.vm.provider :libvirt do |lv|
+      lv.management_network_name = "adcs-esc01"
+      lv.management_network_address = "10.213.1.0/24"
+      lv.management_network_mode = "veryisolated"
+    end
+  end
+
+  AdcsLab.vm(
+    config,
+    name: "root",
+    hostname: "root01",
+    ip: "10.213.1.12",
+    memory: 2048,
+    cpus: 2,
+    steps: ["provision/10-root.ps1"]
+  )
+
+  AdcsLab.vm(
+    config,
+    name: "dc",
+    hostname: "dc01",
+    ip: "10.213.1.10",
+    memory: 3072,
+    cpus: 2,
+    steps: [
+      "provision/00-domain.ps1",
+      :reload,
+      "provision/05-accounts.ps1"
+    ]
+  )
+
+  AdcsLab.vm(
+    config,
+    name: "ca",
+    hostname: "ca01",
+    ip: "10.213.1.11",
+    memory: 2048,
+    cpus: 2,
+    steps: [
+      "provision/05-join.ps1",
+      :reload,
+      "provision/10-ca.ps1",
+      "provision/20-vuln.ps1",
+      "provision/90-verify.ps1"
+    ]
+  )
+
+  AdcsLab.vm(
+    config,
+    name: "ws",
+    hostname: "ws01",
+    ip: "10.213.1.20",
+    memory: 2048,
+    cpus: 2,
+    steps: [
+      "provision/05-join.ps1",
+      :reload
+    ]
+  )
+end

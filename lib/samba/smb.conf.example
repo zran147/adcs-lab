@@ -1,0 +1,20 @@
+# Example Samba fragment for the per-lab capture share.
+# Install at /etc/samba/smb.conf and adjust the lab network interface.
+# The share is authenticated; guest access is deliberately disabled.
+
+[global]
+   server role = standalone server
+   map to guest = never
+   interfaces = lo 10.213.0.0/16
+   bind interfaces only = yes
+   smb encrypt = desired
+
+[capture]
+   path = /srv/adcs-lab/current/capture
+   valid users = labshare
+   read only = no
+   browseable = no
+   create mask = 0660
+   directory mask = 0770
+   force user = labshare
+   force group = labshare

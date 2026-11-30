@@ -1,0 +1,31 @@
+esc: 1
+profile: two-tier
+variant: vulnerable
+domain:
+  fqdn: corp.test
+  netbios: CORP
+network:
+  subnet: 10.213.1.0/24
+  hosts: { host: 1, relay: 2, dc: 10, ca: 11, root: 12, ws: 20 }
+resources:
+  dc:   { memory: 3072, cpus: 2 }
+  ca:   { memory: 2048, cpus: 2 }
+  root: { memory: 2048, cpus: 2, halted_after_setup: true }
+  ws:   { memory: 2048, cpus: 2 }
+seed:
+  function: Seed-Esc01
+  lockdown_administrator: false   # scaffold keeps the bootstrap account
+  principals:
+    admin:    { user: adcsadmin, password: 'Passw0rd!' }
+    attacker: { user: attacker,  password: 'Passw0rd!' }
+    victim:   { user: victim,    password: 'Passw0rd!' }
+  target:
+    user: adcsadmin
+    sid: from-seed-marker
+assert:
+  principal: CORP\adcsadmin
+  mechanism: dcsync
+capture:
+  enabled: false
+tls:
+  modes: [credentials]

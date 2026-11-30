@@ -1,0 +1,37 @@
+# Vagrant
+.vagrant/
+*.box
+
+# VirtualBox
+*.vdi
+*.vbox
+*.vbox-prev
+
+# Lab captures and key material
+logs/
+capture/
+esc*/capture/
+esc*/keys/
+esc*/.lab/
+*.pcap
+*.pcapng
+*.pfx
+*.p12
+*.ccache
+*.keytab
+*.keys
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Packer / media
+*.iso
+lib/packer/out/
+lib/packer/*.iso
+
+# Editor / OS
+.DS_Store
+*.swp

@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# ESC1 lab wrapper. One command surface for the operator.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# Use the pinned host toolchain if it exists.
+if [ -d "$HOME/.local/share/adcs-lab/venv/bin" ]; then
+  export PATH="$HOME/.local/share/adcs-lab/venv/bin:$PATH"
+fi
+
+usage() {
+  echo "usage: ./lab {up [--with-root]|verify|reset|snapshot|status|destroy|capture}" >&2
+  exit 2
+}
+
+cmd="${1:-}"
+shift || true
+
+case "$cmd" in
+  up)
+    with_root=0
+    for arg in "$@"; do
+      case "$arg" in
+        --with-root) with_root=1 ;;
+        *) usage ;;
+      esac
+    done
+
+    # Boot in dependency order: root -> dc -> ca -> ws.
+    vagrant up root
+    vagrant up dc
+    vagrant up ca
+    vagrant up ws
+
+    if [ "$with_root" -eq 0 ]; then
+      vagrant halt root
+    fi
+
+    vagrant snapshot save -f clean || true
+    ;;
+
+  verify)
+    exec bash attack/verify.sh
+    ;;
+
+  reset)
+    vagrant snapshot restore clean
+    ;;
+
+  snapshot)
+    vagrant snapshot save -f clean
+    ;;
+
+  status)
+    vagrant status
+    ;;
+
+  destroy)
+    vagrant destroy -f
+    ;;
+
+  capture)
+    echo "capture is not implemented in the esc01 scaffold yet" >&2
+    exit 2
+    ;;
+
+  *)
+    usage
+    ;;
+esac
