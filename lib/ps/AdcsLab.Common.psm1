@@ -3,6 +3,16 @@
 
 Set-StrictMode -Version Latest
 
+# AD cmdlets must target the DC explicitly. Multi-homed VMs can otherwise
+# resolve the DC's NAT address and fail to reach AD Web Services.
+$script:LabDcServer = '10.213.1.10'
+
+function Set-LabDcServer {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Server)
+    $script:LabDcServer = $Server
+}
+
 function Write-LabLog {
     param([Parameter(Mandatory)][string] $Message)
     Write-Host "[adcs-lab] $Message"
@@ -111,9 +121,9 @@ function Get-LabTemplateDn {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string] $Name)
 
-    $config = (Get-ADRootDSE).configurationNamingContext
+    $config = (Get-ADRootDSE -Server $script:LabDcServer).configurationNamingContext
     $base = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$config"
-    $template = Get-ADObject -SearchBase $base -Filter "name -eq '$Name'" -ErrorAction Stop
+    $template = Get-ADObject -Server $script:LabDcServer -SearchBase $base -Filter "name -eq '$Name'" -ErrorAction Stop
     if (-not $template) {
         throw "Certificate template '$Name' was not found"
     }
@@ -128,7 +138,7 @@ function Set-LabTemplate {
     )
     $dn = Get-LabTemplateDn -Name $Name
     Write-LabLog "updating template $Name"
-    Set-ADObject -Identity $dn -Replace $Properties
+    Set-ADObject -Server $script:LabDcServer -Identity $dn -Replace $Properties
 }
 
 function Publish-LabTemplate {
@@ -151,6 +161,52 @@ function Grant-LabAce {
     )
     # Placeholder for ESC4/ESC5 seeds. Use dsacls/ADSI once those labs land.
     throw "Grant-LabAce is not implemented yet (target=$Target principal=$Principal rights=$Rights)"
+}
+
+function Invoke-LabAsDomainAdmin {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [Parameter(Mandatory)][string] $ScriptPath,
+        [string] $User = 'CORP\adcsadmin',
+        [string] $Password = 'Passw0rd!',
+        [int] $TimeoutSeconds = 1800
+    )
+
+    $taskName = "adcs-$Name"
+    $status = "C:\Windows\Temp\$Name.status"
+    $log = "C:\Windows\Temp\$Name.log"
+    Remove-Item -LiteralPath $status, $log -Force -ErrorAction SilentlyContinue
+
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument ("-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`"")
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings `
+        -User $User -Password $Password -RunLevel Highest -Force | Out-Null
+    Start-ScheduledTask -TaskName $taskName
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while (-not (Test-Path -LiteralPath $status) -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+    }
+
+    $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+
+    if (-not (Test-Path -LiteralPath $status)) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 120 | Write-Host }
+        $code = if ($info) { $info.LastTaskResult } else { 'unknown' }
+        throw "domain-admin task '$Name' timed out (last result $code)"
+    }
+
+    $result = Get-Content -LiteralPath $status -Raw
+    if ($result -notmatch '^OK') {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 120 | Write-Host }
+        throw "domain-admin task '$Name' failed: $result"
+    }
+
+    Write-LabLog "domain-admin task '$Name' completed"
 }
 
 function Write-LabSeedMarker {

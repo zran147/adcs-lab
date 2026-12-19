@@ -15,6 +15,7 @@ function Seed-Esc01 {
     )
 
     Wait-LabHealthy -Domain $Domain -DcIp $DcIp
+    Set-LabDcServer -Server $DcIp
 
     # The built-in User template is a V1 template and is already published.
     # This first scaffold edits it in place; a later revision can clone it as
