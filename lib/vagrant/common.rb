@@ -28,7 +28,7 @@ module AdcsLab
       vm.vm.box_version = BOX_VERSION if BOX_VERSION
       vm.vm.hostname = hostname
       vm.vm.guest = :windows
-      vm.vm.boot_timeout = 900
+      vm.vm.boot_timeout = 1800
       vm.vm.communicator = "winrm"
 
       vm.winrm.username = WINRM_USER
@@ -77,13 +77,12 @@ module AdcsLab
           destination: "C:/Windows/Temp/#{mod}"
       end
 
-      steps.each do |step|
-        if step == :reload
-          vm.vm.provision :reload
-        else
-          vm.vm.provision "shell", path: step, elevated: true
-        end
-      end
+      # Step execution is driven by the host wrappers (`lab.ps1` / `lab`)
+      # through `vagrant winrm`. Vagrant's shell provisioner intermittently
+      # failed to start PowerShell on fresh Windows boxes, and the built-in
+      # `powershell` provisioner is not available in this Vagrant build.
+      # `steps` remains in the signature so existing Vagrantfiles keep working.
+      steps
     end
   end
 end
