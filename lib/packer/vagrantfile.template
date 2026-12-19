@@ -1,0 +1,24 @@
+# Vagrantfile template embedded in adcs-lab/windows-2022-baseline.
+# Lab Vagrantfiles override memory/CPU/network per VM; these are safe defaults.
+
+Vagrant.configure("2") do |config|
+  config.vm.guest = :windows
+  config.vm.communicator = "winrm"
+  config.vm.boot_timeout = 900
+
+  config.winrm.username = "Administrator"
+  config.winrm.password = "Passw0rd!"
+  config.winrm.timeout = 1800
+  config.winrm.retry_limit = 30
+  config.winrm.retry_delay = 10
+
+  config.windows.halt_timeout = 20
+
+  config.vm.provider :virtualbox do |vb|
+    vb.gui = false
+    vb.memory = 2048
+    vb.cpus = 2
+    vb.customize ["modifyvm", :id, "--vram", "128"]
+    vb.customize ["modifyvm", :id, "--audio", "none"]
+  end
+end

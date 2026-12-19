@@ -1,0 +1,26 @@
+# Checksums and media for the ADCS lab base boxes.
+#
+# Fill in the values for the media YOU downloaded. Do not commit ISO files,
+# .box files, or Microsoft evaluation media. This file is a record, not a
+# download source.
+
+[windows-2022-baseline-isos]
+# en-US Windows Server 2022 Evaluation (Desktop Experience)
+# https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022
+url = https://software-static.download.prss.microsoft.com/sg/download/888969d5-f34g-4e03-ac9d-1f9786c66749/SERVER_EVAL_x64FRE_en-us.iso
+sha256 =
+
+[windows-2022-esc15-iso]
+# Must predate the November 2024 CVE-2024-49019 fix. Archive it when found.
+url =
+sha256 =
+
+[wireshark]
+# Wireshark 4.6.10 x64 (ETW capture path)
+url = https://2.na.dl.wireshark.org/win64/Wireshark-4.6.10-x64.msi
+sha256 =
+
+[notes]
+# The ISO index used by Autounattend.xml is 2:
+#   Windows Server 2022 Standard Evaluation (Desktop Experience)
+# Change /IMAGE/INDEX in answer_files/Autounattend.xml if your ISO differs.
