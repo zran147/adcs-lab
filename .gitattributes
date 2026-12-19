@@ -1,0 +1,29 @@
+# Normalise line endings so a Windows checkout can still run the Linux tools.
+#
+# The bash verifier/exploit scripts and the bash `lab` wrapper are executed
+# inside WSL2 or a Linux attacker VM. CRLF makes bash fail with `\r` errors, so
+# they are pinned to LF even on Windows.
+* text=auto
+
+*.sh        text eol=lf
+lab         text eol=lf
+Vagrantfile text eol=lf
+*.rb        text eol=lf
+*.hcl       text eol=lf
+*.md        text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.json      text eol=lf
+*.conf      text eol=lf
+
+*.ps1       text eol=crlf
+*.psm1      text eol=crlf
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+*.xml       text eol=crlf
+
+*.iso       binary
+*.box       binary
+*.pfx       binary
+*.pcap      binary
+*.pcapng    binary

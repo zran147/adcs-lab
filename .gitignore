@@ -31,6 +31,13 @@ venv/
 *.iso
 lib/packer/out/
 lib/packer/*.iso
+# Local ISO cache (downloaded by lib/packer/get-iso.ps1)
+isos/
+# Packer runtime cache (port locks, plugin downloads)
+lib/packer/packer_cache/
+
+# Local coding-session artifacts
+session-*.md
 
 # Editor / OS
 .DS_Store
