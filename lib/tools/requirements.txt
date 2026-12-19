@@ -1,5 +1,7 @@
-# Host toolchain. Pin exact versions before the first release.
-# The lab wrapper installs these into ~/.local/share/adcs-lab/venv.
-certipy-ad
-impacket
-netexec
+# Host toolchain. Pinned to the versions validated with the lab.
+certipy-ad==5.1.0
+impacket==0.13.1
+
+# Optional. Some indexes/Python builds do not publish NetExec; install it
+# separately if you need it (`pip install netexec` or the distro package).
+# netexec
