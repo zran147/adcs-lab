@@ -2,11 +2,27 @@
 
 > **Intentionally vulnerable lab.** Host-only network only. Do not expose it.
 
-> **Scaffold status:** the Vagrant/provisioning path exists but has not been
-> booted against the pinned boxes yet; capture is not implemented. Treat it as
-> the reference structure for the other labs.
+> **Status:** the two-tier lab boots end-to-end on the pinned box and `verify`
+> returns a TGT plus the target NT hash. Capture is not implemented.
 
 **Certipy wiki:** [ESC1](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90Privilege-Escalation#esc1-enrollee-supplied-subject-for-client-authentication)
+
+## Provisioning flow
+
+`lab.ps1 up` (or `./lab up`) builds the two-tier PKI and the ESC1 seed:
+
+1. `ROOT01` installs `CORP-ROOT` as a Standalone Root CA while workgroup.
+2. `DC01` is promoted to `corp.test`; `ROOT01` then joins the domain and
+   reboots so the CA can be managed over WinRM. It remains a standalone CA.
+3. `CA01` joins the domain. `lab.ps1` uploads `provision/15-ca-complete.ps1` to
+   `DC01` and runs it there. That script creates the `CORP-CA` request, issues
+   it on `CORP-ROOT`, installs the certificate, starts `CertSvc`, configures
+   AIA/CDP, publishes the AD trust objects and `pKIEnrollmentService`, seeds
+   `User`, and reissues the DC's `KerberosAuthentication` certificate.
+4. `WS01` joins; the root is halted; a `clean` snapshot is saved.
+
+The older `provision/10-ca.ps1`, `20-vuln.ps1`, and `90-verify.ps1` are kept
+for manual/reference runs but are no longer in the Vagrantfile steps.
 
 ## How an administrator creates this configuration
 
@@ -59,5 +75,7 @@ The exact commands are in [`../docs/mitigations.md`](../docs/mitigations.md)
 - Target: `CORP\adcsadmin` (Domain Admin).
 - `CORP\attacker` performs the request; `adcsadmin` is only for inspection.
 - Linux/WSL2: `./lab up`, `./lab verify`, `./lab reset`, `./lab destroy`.
-- Windows: `.\lab.ps1 up`, `.\lab.ps1 verify`, `.\lab.ps1 reset`,
-  `.\lab.ps1 destroy`.
+- Windows: `.\lab.ps1 up` prompts for an existing VirtualBox attacker VM;
+  `-AttackerOnHost` (alias `--attacker-on-host`) uses the Windows host.
+  `.\lab.ps1 verify` runs on the host; `.\lab.ps1 verify -InVm` runs in the
+  selected VM. `reset` and `destroy` behave like the bash wrapper.

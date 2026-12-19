@@ -26,11 +26,89 @@ case "$cmd" in
       esac
     done
 
-    # Boot in dependency order: root -> dc -> ca -> ws.
-    vagrant up root
-    vagrant up dc
-    vagrant up ca
-    vagrant up ws
+    # Boot in dependency order: root -> dc -> ca -> ws. The Vagrant shell
+    # provisioner is not used; scripts run through `vagrant winrm`, which is
+    # reliable on this Windows box.
+    vm_running() {
+      vagrant status "$1" --machine-readable 2>/dev/null | grep -q ",$1,state,running"
+    }
+    vm_state() {
+      vagrant status "$1" --machine-readable 2>/dev/null | sed -n "s/.*,$1,state,\([^,]*\).*/\1/p" | head -1
+    }
+    vm_needs_provision() {
+      if [ "$(vm_state "$1")" = "not_created" ]; then echo 1; else echo 0; fi
+    }
+    run_script() {
+      vagrant upload "provision/$2" "C:/Windows/Temp/$2" "$1"
+      vagrant winrm "$1" -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\Windows\\Temp\\$2"
+    }
+
+    needs=$(vm_needs_provision root)
+    if vm_running root; then
+      echo "[up] root already running" >&2
+    else
+      vagrant up root
+    fi
+    if [ "$needs" -eq 1 ]; then run_script root 10-root.ps1; fi
+
+    needs=$(vm_needs_provision dc)
+    if vm_running dc; then
+      echo "[up] dc already running" >&2
+    else
+      vagrant up dc
+    fi
+    if [ "$needs" -eq 1 ]; then
+      if ! run_script dc 00-domain.ps1; then
+        echo "[up] DC promotion returned nonzero; checking the domain" >&2
+      fi
+      vagrant reload dc
+      domain=$(vagrant winrm dc -c '(Get-WmiObject Win32_ComputerSystem).Domain' 2>/dev/null || true)
+      case "$domain" in
+        *corp.test*) ;;
+        *) echo "[up] DC promotion failed (domain: $domain)" >&2; exit 1 ;;
+      esac
+      run_script dc 05-accounts.ps1
+    fi
+
+    # The root CA installs while workgroup, then joins after DC01 is up.
+    if vagrant winrm root -c '(Get-WmiObject Win32_ComputerSystem).PartOfDomain' 2>/dev/null | grep -q True; then
+      echo "[up] ROOT01 already domain-joined" >&2
+    else
+      run_script root 05-join.ps1
+      vagrant reload root
+    fi
+
+    needs=$(vm_needs_provision ca)
+    if vm_running ca; then
+      echo "[up] ca already running" >&2
+    else
+      vagrant up ca
+    fi
+    if [ "$needs" -eq 1 ]; then
+      run_script ca 05-join.ps1
+      vagrant reload ca
+    fi
+
+    for m in AdcsLab.Common.psm1 AdcsLab.Pki.psm1 AdcsLab.Seeds.psm1; do
+      vagrant upload "../lib/ps/$m" "C:/Windows/Temp/$m" dc
+      vagrant upload "../lib/ps/$m" "C:/Windows/Temp/$m" ca
+    done
+
+    # The pending subordinate request and AD trust publishing need a domain
+    # token. Drive the completion from DC01.
+    vagrant upload provision/15-ca-complete.ps1 C:/Windows/Temp/15-ca-complete.ps1 dc
+    vagrant winrm dc -c 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\15-ca-complete.ps1'
+
+    needs=$(vm_needs_provision ws)
+    if vm_running ws; then
+      echo "[up] ws already running" >&2
+    else
+      vagrant up ws
+    fi
+    if [ "$needs" -eq 1 ]; then
+      run_script ws 05-join.ps1
+      vagrant reload ws
+    fi
 
     if [ "$with_root" -eq 0 ]; then
       vagrant halt root

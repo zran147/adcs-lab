@@ -1,6 +1,8 @@
+# Legacy/manual in-guest health check. `lab.ps1 up` now completes the PKI from
+# DC01 before this would be useful.
 $ErrorActionPreference = 'Stop'
 
-$markerPath = 'C:\Windows\Temp\seed.json'
+$markerPath = 'C:\ProgramData\adcs-lab\seed.json'
 if (-not (Test-Path $markerPath)) {
     throw "seed marker missing: $markerPath"
 }
