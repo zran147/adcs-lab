@@ -80,8 +80,11 @@ host. After a WSL suspend, run `./lab up` again or `w32tm /resync` in each guest
 
 | Symptom | Check |
 | --- | --- |
-| `CertSvc` stopped | CA certificate missing/invalid, root CRL unreachable, clock skew |
-| Subordinate install cannot reach root | root offline, RPC, `root01\Administrator` credential |
+| `CertSvc` stopped | CA certificate missing/invalid, root CRL unreachable (`0x80092013`), clock skew |
+| Subordinate install cannot reach root | root offline, RPC, parent credential (`CORP\adcsadmin`, or `root01\Administrator` for a workgroup root) |
+| Subordinate setup fails `0x80071709` | `ValidityPeriod`/`ValidityPeriodUnits` passed for a subordinate CA |
+| `certutil -dspublish` fails `0x800704dc` | run on a DC as a domain logon; a remote WinRM hop uses a network token |
+| PKINIT `KDC_ERROR_CLIENT_NOT_TRUSTED` | issuing CA missing from NTAuth, root untrusted, or DC KDC cert still from the old CA |
 | `pkiview.msc` red | AIA/CDP files missing, MIME types, URL typo, root CRL expired |
 | Chain validation fails | root cert/CRL not in `C:\inetpub\wwwroot\pki` |
 | Template missing from CA | not published: `Get-CATemplate`; `Add-CATemplate` |

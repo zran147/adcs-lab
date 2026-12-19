@@ -28,7 +28,9 @@ supersedes it.
 | [0021](#adr-0021) | v2: decryption and endpoint key capture | Accepted (v2), amended 2026-11-29 |
 | [0022](#adr-0022) | Separate host IPs for capture share and relay listener | Accepted |
 | [0023](#adr-0023) | Windows host uses VirtualBox, not Hyper-V | Accepted |
-| [0024](#adr-0024) | Optional Windows attacker VM selection | Accepted |
+| [0024](#adr-0024) | Optional Windows attacker VM selection | Accepted, amended by 0025/0026 |
+| [0025](#adr-0025) | Verify inside the selected attacker VM | Accepted |
+| [0026](#adr-0026) | Attacker VM selection is the Windows default | Accepted |
 
 ---
 
@@ -625,8 +627,9 @@ be the realistic one everywhere, not only in a special profile.
 **Decision.**
 
 - Every lab uses two tiers:
-  - `ROOT01` — standalone root CA, workgroup machine (not domain-joined),
-    offline after setup.
+  - `ROOT01` — standalone root CA. It installs while workgroup; the lab then
+    joins it to the domain so `DC01`/`CA01` can manage it over WinRM. It
+    remains a standalone CA and is offline after setup.
   - `CA01` — Enterprise Subordinate CA, domain-joined, issues all templates.
 - The root issues `CA01`'s subordinate CA certificate and publishes its own
   certificate and CRL to a URL served by `CA01`; `CA01` publishes AIA/CDP
@@ -905,7 +908,12 @@ host-side `impacket-smbserver` relay listener.
 
 ### Optional Windows attacker VM selection
 
-**Status:** Accepted · 2026-11-30
+**Status:** Accepted · 2026-11-30 · **amended by ADR-0025:** `verify -InVm` runs the verifier inside the selected VM · **amended by ADR-0026:** VM selection is now the default; the host is opt-in
+
+> **Amended by ADR-0026.** The default `up` now prompts for an existing VM. The
+> Windows host requires `-AttackerOnHost` (alias `--attacker-on-host`); there is
+> no host fallback and no `-AttackerVm` flag. The body below records the original
+> opt-in design.
 
 **Context.** The baseline design puts Certipy on the host and provisions no
 attacker VM (ADR-0012). On Windows, users often already have a Kali/Parrot VM in
@@ -938,3 +946,93 @@ making a VM mandatory would break the single-host, reproducible baseline.
 - The guest network/IP configuration is manual; the project does not assume a
   particular Linux distribution or Guest Additions.
 - The state file must be removed/reset when switching back to the host attacker.
+
+---
+
+## ADR-0025
+
+### Verify inside the selected attacker VM
+
+**Status:** Accepted · 2026-11-30
+
+**Context.** ADR-0024 attaches an existing VirtualBox VM to the lab network, but
+`lab.ps1 verify` still ran the host's PowerShell verifier. On Windows that is
+awkward when the real toolchain lives in the Kali VM, and it verifies the lab
+from the wrong position. The verifier also must not leave credentials, scripts,
+PFX files, or ccaches behind.
+
+**Decision.**
+
+- `.\lab.ps1 verify -InVm` reads `esc01/.lab/attacker-vm.json`, requires Guest
+  Additions, and runs the existing `attack/verify.sh` inside the VM.
+- Credentials come from `ADCS_GUEST_USER` / `ADCS_GUEST_PASSWORD`, or an
+  interactive prompt. They are never written to the state file.
+- A stopped VM is started headless and polled for Guest Additions, `bash`, and
+  `certipy` for up to five minutes. The VM is left running afterwards.
+- The host writes no temporary files. `verify.sh` is normalised to LF in memory,
+  base64-encoded, and decoded into the guest through `guestcontrol run`.
+- The guest uses exactly one `/tmp/adcs-verify.<guid>/` directory, removed in a
+  `finally` block. `verify.sh` runs in a prefixed `mktemp -d` and removes it via
+  `trap`. Directories older than 60 minutes are swept at the start of the next
+  run, covering an interrupted or hard-killed session.
+- Exit codes are preserved: `0` success, `1` exploit failed, `2` lab unhealthy
+  or guest prerequisites missing.
+
+**Consequences.**
+
+- `-InVm` supports Linux guests only in v1. A Windows attacker VM would need a
+  different verifier and is out of scope.
+- Guest tooling is operator-managed; Certipy/Impacket versions can drift from
+  the host lockfile and change results.
+- Guest Additions and valid guest credentials are prerequisites; `guestcontrol`
+  fails without them.
+- The wrapper does not stop the VM it started. That is deliberate: the VM may
+  be the operator's working environment.
+- A hard kill can still leave a guest directory; the next run removes it after
+  it is an hour old. Normal errors and Ctrl+C clean up immediately.
+
+---
+
+## ADR-0026
+
+### Attacker VM selection is the Windows default
+
+**Status:** Accepted · 2026-11-30
+
+**Context.** ADR-0024 made an existing VirtualBox VM an opt-in attacker
+(`up -AttackerVm`), with the Windows host as the silent default. With Vagrant,
+VirtualBox, and Packer installed, the intended Windows workflow is to run the
+exploitation from a real Linux attacker VM. A silent host fallback hides the
+choice and makes two runs incomparable when they used different attacker
+positions.
+
+**Decision.**
+
+- `.\lab.ps1 up` always calls `Select-LabAttackerVm` unless `-AttackerOnHost`
+  is passed. `--attacker-on-host` is accepted as an alias.
+- Selection runs after `vagrant up root` (which creates the host-only adapter)
+  and before `dc`/`ca`/`ws`, so a bad choice costs only the root boot.
+- The prompt lists only non-lab VirtualBox VMs; the Windows host is not a menu
+  option. An empty selection, invalid number, or no VMs at all is a hard error
+  with a message that names `-AttackerOnHost`.
+- A VM that already has the lab host-only NIC is reused, even while running. A
+  VM without it must be powered off before a spare NIC (1–4) is attached; runtime
+  NIC mutation is deliberately not attempted.
+- `-AttackerOnHost` removes `.lab\attacker-vm.json` and proceeds without a
+  prompt, so `verify -InVm` cannot silently use a stale VM choice.
+- `status` prints `Attacker VM: none selected (host mode or not set up yet)`
+  when there is no state file.
+- `destroy` removes `.lab\attacker-vm.json` but leaves any NIC the selector
+  attached to the VM, so the next run can reuse it.
+
+**Consequences.**
+
+- The default Windows path is interactive; CI or unattended runs must pass
+  `-AttackerOnHost` explicitly.
+- A running VM that lacks the lab NIC fails fast instead of being modified
+  underneath the operator.
+- The attacker choice is per-lab state, not part of the reproducible box or
+  snapshot; `up` must be rerun after `destroy` to select again (or pass
+  `-AttackerOnHost`).
+- `Select-LabAttackerVm` accepts an internal `-Choice` value for non-interactive
+  tests; normal use prompts.

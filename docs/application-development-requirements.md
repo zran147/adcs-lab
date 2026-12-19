@@ -121,6 +121,7 @@ Priority: **M** = must have for v1.0, **S** = should have, **C** = could have.
 | FR-06 | S | `./lab up --variant mitigated` shall boot the fixed twin of the same topology. |
 | FR-07 | S | `./lab status` shall report per-VM power state, IP, domain health, and whether the seed marker is present. |
 | FR-08 | M | Exactly one lab may run at a time. `./lab up` shall acquire an exclusive host lock and refuse to start if another lab's domains or networks are active (ADR-0017). |
+| FR-09 | M | On Windows, `up` shall prompt for an existing VirtualBox attacker VM by default. `-AttackerOnHost` (alias `--attacker-on-host`) shall select the Windows host instead. There shall be no silent host fallback. |
 
 ### 6.2 Seeding
 
@@ -148,6 +149,7 @@ Priority: **M** = must have for v1.0, **S** = should have, **C** = could have.
 | FR-25 | S | Each lab shall include a golden `certipy find -json` output so drift in the seeded configuration is detectable without running the exploit. |
 | FR-26 | S | `./lab verify --variant mitigated` shall assert that the exploit *fails* (exit 1), proving the mitigation. |
 | FR-27 | C | A CI job shall boot each Tier-A lab, run verify, and report pass/fail and wall-clock time. |
+| FR-28 | M | On Windows, `verify -InVm` shall run the verifier inside the selected attacker VM via Guest Additions and remove every temporary artefact it creates (host and guest, including the copied verifier, PFX, and ccache) before returning. |
 
 ### 6.4 Shared library and tooling
 
@@ -209,6 +211,9 @@ A lab is "done" when all of the following pass.
 | AT-08 | Offline test: disable host internet, `./lab up` | Provisioning succeeds from cache |
 | AT-09 | Single-lab lock: run `./lab up` in a second folder while the first is up | Second run fails fast with a clear message and changes nothing |
 | AT-10 | Clock test: suspend/resume a lab | Verification still succeeds after time resync |
+| AT-20 | Windows: `up` with an existing non-lab VM and no `-AttackerOnHost` | Prompts; selected VM is recorded; `verify -InVm` works |
+| AT-21 | Windows: `up -AttackerOnHost` | No prompt; any stale `.lab/attacker-vm.json` is removed |
+| AT-22 | Windows: `up` with no non-lab VM and no `-AttackerOnHost` | Fails with a message naming `-AttackerOnHost` |
 
 ## 9. Proposed repository layout
 
@@ -240,10 +245,12 @@ adcs/
 │   │   ├── reconcile_keys.py      # stream + share deduplication
 │   │   └── wireshark/             # profile and tshark queries
 │   ├── samba/                     # per-lab capture share config
-│   ├── windows/AttackerVm.ps1     # optional VirtualBox attacker VM selector
+│   ├── windows/
+│   │   ├── AttackerVm.ps1         # default Windows attacker VM selector
+│   │   └── InVmVerify.ps1         # run the verifier inside the selected VM
 │   ├── vendor/PSPKI/              # pinned, offline
 │   ├── tools/                     # host toolchain: Certipy/Impacket/NetExec + lockfile
-│   └── packer/                    # base box build
+│   └── packer/                    # base box build + ISO cache helper
 ├── esc01/
 │   ├── Vagrantfile
 │   ├── lab.yaml
@@ -253,6 +260,7 @@ adcs/
 │   ├── attack/{exploit.sh,verify.sh,exploit.ps1,verify.ps1}
 │   └── README.md
 ├── esc02/ … esc17/                # READMEs; code lands lab by lab
+├── isos/                          # local ISO cache; gitignored
 └── logs/                          # gitignored
 ```
 
@@ -308,7 +316,7 @@ tls:
 | Patch baseline | Two boxes: a patched baseline for every lab, and the pinned pre-November-2024 box used **only** for ESC15 (ADR-0005). |
 | PKI topology | Two-tier only: `ROOT01` (offline standalone root) issues `CA01` (enterprise subordinate). No single-tier profile (ADR-0018). |
 | Concurrency | One lab at a time, enforced by a host lock (ADR-0017). |
-| Attacker VM | None by default. Certipy runs on the host; on Windows, an existing VirtualBox VM can be selected with `-AttackerVm` (ADR-0024). |
+| Attacker VM | Windows `up` prompts for an existing VirtualBox VM by default; `-AttackerOnHost` (alias `--attacker-on-host`) uses the Windows host. There is no silent host fallback (ADR-0026). |
 | ESC17 depth | Default: TLS impersonation + machine-account relay. Opt-in `--update-exec` for malicious-update code execution (ADR-0015). |
 | ESC5 default | Rogue CA written into `NTAuthCertificates` in a single domain. Other PKI-object variants are selectable (ADR-0014). |
 | Accounts | `CORP\adcsadmin` is the loginable DA for inspection; built-in `CORP\Administrator` is disabled. `CORP\attacker` performs all exploitation (ADR-0013, ADR-0019). |

@@ -11,7 +11,8 @@ lib/
 │   ├── AdcsLab.Pki.psm1       # two-tier CA install, AIA/CDP, root artifact copy
 │   └── AdcsLab.Seeds.psm1     # Seed-Esc01 … Seed-Esc17
 ├── capture/keylog_client.py   # reconnecting TLS key stream client
-├── windows/AttackerVm.ps1     # optional VirtualBox attacker VM selector
+├── windows/AttackerVm.ps1     # default Windows attacker VM selector
+├── windows/InVmVerify.ps1     # run the verifier inside the selected VM
 ├── samba/smb.conf.example     # per-lab capture share
 ├── tools/requirements.txt     # host toolchain lockfile
 └── packer/README.md           # base box build notes

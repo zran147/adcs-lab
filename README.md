@@ -69,4 +69,9 @@ cd C:\adcs\esc01
 .\lab.ps1 destroy
 ```
 
+Windows `up` prompts for an existing VirtualBox attacker VM by default; pass
+`-AttackerOnHost` (or `--attacker-on-host`) to use the Windows host.
+`.\lab.ps1 verify -InVm` runs the verifier inside the selected VM. The Windows
+base box is built from [`lib/packer/`](lib/packer/README.md).
+
 The lab folders currently contain READMEs; `esc01` is the first scaffold.

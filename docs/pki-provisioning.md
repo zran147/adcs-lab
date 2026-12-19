@@ -12,7 +12,7 @@ and guest networking from `host-setup.md` are already working.
 The target hierarchy is:
 
 ```
-CORP-ROOT (ROOT01, workgroup, offline after setup, 20 years)
+CORP-ROOT (ROOT01, standalone, joined for management, offline after setup, 20 years)
    └── CORP-CA (CA01, domain-joined, enterprise subordinate, 10 years)
           └── templates published to the domain
 ```
@@ -46,6 +46,13 @@ Before starting:
 - `adcsadmin` is a member of Domain Admins and Enterprise Admins.
 - Snapshot both VMs before changing CA configuration.
 
+> **Execution context on `CA01`:** Vagrant's WinRM session on a member server is
+> the local `Administrator`. Installing an enterprise subordinate CA and editing
+> AD templates need a domain identity, so the lab runs those steps as
+> `CORP\adcsadmin` through a short-lived scheduled task (`Invoke-LabAsDomainAdmin`
+> in `AdcsLab.Common.psm1`). For manual runs, use a domain-admin PowerShell
+> session (`runas /user:CORP\adcsadmin powershell` or `Enter-PSSession`).
+
 ---
 
 ## 1. Prepare the web endpoint on `CA01`
@@ -74,7 +81,9 @@ Allow anonymous read on `/pki` only. Do not expose the rest of IIS to the lab.
 
 ## 2. Install the standalone root on `ROOT01`
 
-`ROOT01` is a workgroup machine. It is not domain-joined and does not read AD
+`ROOT01` installs the standalone CA while workgroup. After installation the
+lab joins it to `corp.test` so `DC01` and `CA01` can manage it over WinRM; it
+remains a Standalone Root CA and is halted after setup. It does not read AD
 templates.
 
 ```powershell
@@ -174,6 +183,20 @@ CRLDeltaPeriodUnits=0
 The file is read at install time. If you add it later, it only affects renewal,
 not the current CA.
 
+### 2.3 Join `ROOT01` for management
+
+Install the root CA first, then join the machine to `corp.test` after `DC01` is
+reachable. The lab does this in `lab.ps1 up` with the same `05-join.ps1` used by
+`CA01`:
+
+```powershell
+C:\Windows\Temp\05-join.ps1
+Restart-Computer
+```
+
+This is management convenience only. `CORP-ROOT` remains a Standalone Root CA,
+does not read AD templates, and is halted after the subordinate is installed.
+
 ---
 
 ## 3. Install the enterprise subordinate on `CA01`
@@ -183,7 +206,7 @@ not the current CA.
 ```powershell
 Install-WindowsFeature ADCS-Cert-Authority -IncludeManagementTools
 
-$rootCred = Get-Credential 'root01\Administrator'
+$rootCred = Get-Credential 'CORP\adcsadmin'
 
 $params = @{
     CAType              = 'EnterpriseSubordinateCA'
@@ -193,27 +216,61 @@ $params = @{
     CryptoProviderName  = 'RSA#Microsoft Software Key Storage Provider'
     KeyLength           = 4096
     HashAlgorithmName   = 'SHA256'
-    ValidityPeriod      = 'Years'
-    ValidityPeriodUnits = 10
     Force               = $true
 }
 Install-AdcsCertificationAuthority @params
 ```
 
-`-ParentCA` submits the request over RPC and installs the issued certificate.
-The root can be workgroup; the credential is a local account on `ROOT01`.
+`-ParentCA` submits the request, but a standalone root leaves it pending. The
+setup returns a warning and writes a request file such as
+`C:\ca01.corp.test_CORP-CA.req`. The root must be online and reachable over
+RPC. In this lab `ROOT01` is domain-joined, so `CORP\adcsadmin` can reach it.
 
-If `-ParentCA` is blocked (RPC/firewall), use the request/response fallback:
+> Do not pass `ValidityPeriod`/`ValidityPeriodUnits` for a subordinate CA. Its
+> validity is determined by the parent, and the CA setup rejects those
+> properties with `0x80071709 ERROR_CLUSTER_PARAMETER_MISMATCH`.
 
-1. On `CA01`, install the role with
-   `-CAType EnterpriseSubordinateCA -OutputCertRequestFile C:\pki\ca01.req`.
-2. Copy `ca01.req` to `ROOT01`; submit it with `certreq -submit -config
-   "root01.corp.test\CORP-ROOT" ca01.req ca01.cer`.
-3. On `ROOT01`, issue the pending request in `certsrv.msc`.
-4. Copy `ca01.cer` back, `certreq -accept ca01.cer`, then install the CA
-   certificate from `certsrv.msc` (All Tasks → Install CA Certificate) or
-   `Install-AdcsCertificationAuthority -CAType EnterpriseSubordinateCA
-   -CertFile C:\pki\ca01.pfx -CertFilePassword ...`.
+Complete the pending request:
+
+1. On `ROOT01`, find and issue it:
+   ```cmd
+   certutil -view -restrict "Disposition=9" -out "RequestID,RequesterName,CommonName,Disposition"
+   certutil -resubmit <RequestID>
+   ```
+2. Retrieve the certificate on `ROOT01`:
+   ```cmd
+   certreq -retrieve -f -config "root01.corp.test\CORP-ROOT" <RequestID> C:\Windows\Temp\ca01.cer
+   ```
+3. Copy the `.cer` to `CA01` and install it:
+   ```cmd
+   certutil -f -Silent -installCert C:\Windows\Temp\ca01.cer
+   ```
+   The command can report an error after it has added the certificate and set
+   `CACertHash`; verify with `certutil -store My`. If `CertSvc` still does not
+   start, publish the root CRL at
+   `http://ca01.corp.test/pki/CORP-ROOT.crl`, set `CA\SetupStatus` to `1`, and
+   start the service. The CA checks revocation of its own certificate at
+   startup and fails with `0x80092013` while the root CRL is offline.
+
+4. Publish the trust objects from a domain controller. Do **not** run
+   `certutil -dspublish` through a remote WinRM session: the LDAP bind uses the
+   network token and fails with `0x800704dc`.
+   ```cmd
+   certutil -dspublish -f root.crt RootCA
+   certutil -dspublish -f ca.crt SubCA
+   certutil -dspublish -f ca.crt NTAuthCA
+   ```
+5. Ensure a `pKIEnrollmentService` object exists under
+   `CN=Enrollment Services` with `dNSHostName=ca01.corp.test` and the templates
+   to publish. The CA setup normally creates it; if the setup was completed
+   manually, create or update it with `New-ADObject`/`Set-ADObject`.
+6. If the DC's KDC certificate was issued by a previous CA, reissue a
+   `KerberosAuthentication` certificate from the new CA, install it, and
+   restart the KDC.
+
+If `-ParentCA` is blocked by RPC or firewall, omit it and pass
+`-OutputCertRequestFile C:\pki\ca01.req` instead, then follow the same
+issue/retrieve/install steps.
 
 Either path must end with `CertSvc` running and the CA certificate chained to
 `CORP-ROOT`.
@@ -411,8 +468,12 @@ lab intends to publish.
 
 | Symptom | Likely cause |
 | --- | --- |
-| Subordinate install cannot reach parent | Root offline, RPC blocked, wrong `root01\Administrator` password |
-| `CertSvc` starts then stops | CA certificate missing/invalid, root CRL unreachable, clock skew |
+| Subordinate install cannot reach parent | Root offline, RPC blocked, or the parent credential is wrong |
+| `0x80071709` at `set_CAType` | `ValidityPeriod`/`ValidityPeriodUnits` passed for a subordinate CA; remove them |
+| `CertSvc` starts then stops with `0x80092013` | Root CRL offline; publish it on CA01 IIS and stage it in `CertEnroll` |
+| `certutil -installCert` reports `0x8007000d`/`0x800704dc` | The certificate may still be installed; check `Cert:\LocalMachine\My` and `CA\CACertHash`, then set `SetupStatus=1` and start `CertSvc` |
+| `certutil -dspublish` fails `0x800704dc` | Run it on a DC as a domain logon; a remote WinRM hop uses a network token |
+| `KDC_ERROR_CLIENT_NOT_TRUSTED` | Issuing CA not in NTAuth, root not trusted, or the KDC cert is still from the old CA; publish trust and reissue the DC cert |
 | `pkiview` shows CDP/AIA errors | Files not copied to `C:\inetpub\wwwroot\pki`, MIME type wrong, URL typo |
 | Certificates fail chain validation | Root cert/CRL missing from the web root, or root CRL expired |
 | Template not requestable | Template not published on `CORP-CA` (`Get-CATemplate`) |

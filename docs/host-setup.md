@@ -371,14 +371,20 @@ sudo impacket-smbserver relay /srv/adcs-lab/current/relay -smb2support
 ## 9. Base boxes and ISO custody
 
 The public libvirt Windows boxes are fine for a smoke test but **not** for the
-pinned patch levels. Build two boxes with Packer:
+pinned patch levels. Two boxes are required:
 
 | Box | Patch level | Used by |
 | --- | --- | --- |
 | `adcs-lab/windows-2022-baseline` | Current patched baseline | All labs |
 | `adcs-lab/windows-2022-esc15` | Pre-Nov-2024 | `esc15/` only |
 
-Requirements:
+The **VirtualBox** recipe is implemented in [`lib/packer/`](../lib/packer/README.md):
+build it on the Windows host with `lib\packer\build.ps1` and add the resulting
+`.box` with `vagrant box add`.
+
+The **QEMU/libvirt** Packer source is still a follow-up. Until it lands, use a
+public libvirt-capable box only for smoke tests, never for the pinned baseline,
+and do not claim ESC15 reproducibility on it. The planned QEMU build needs:
 
 - Windows Server 2022 Evaluation ISO, checksummed.
 - `virtio-win.iso` for disk/network drivers.
@@ -388,16 +394,10 @@ Requirements:
 - Do not commit ISOs, box files, or evaluation media. Only the build recipe and
   checksums belong in `lib/packer/`.
 
-```bash
-packer plugins install github.com/hashicorp/qemu
-packer build lib/packer/windows-2022-baseline.pkr.hcl
-vagrant box add adcs-lab/windows-2022-baseline \
-  lib/packer/out/windows-2022-baseline.box
-```
-
 Disable Windows Update and Defender real-time scanning in the box, install
-`virtio-win`, and record the OS build. The lab's seed marker records the build;
-ESC15's verifier refuses to run on the baseline box.
+`virtio-win` (QEMU) or Guest Additions (VirtualBox), and record the OS build.
+The lab's seed marker records the build; ESC15's verifier refuses to run on the
+baseline box.
 
 ---
 

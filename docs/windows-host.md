@@ -73,6 +73,18 @@ certipy -h
 The `lab.ps1` wrapper prepends the venv `Scripts` directory to `PATH`, so the
 activation is optional once the venv exists.
 
+> **Windows Defender:** Defender can quarantine Impacket/Certipy files
+> (`Operation did not complete successfully because the file contains a virus`).
+> Add exclusions from an **elevated** PowerShell before installing:
+>
+> ```powershell
+> Add-MpPreference -ExclusionPath `
+>   "$env:USERPROFILE\.local\share\adcs-lab\venv", "C:\path\to\adcs"
+> ```
+>
+> `netexec` is optional in `requirements.txt`; install it separately if your
+> index publishes it.
+
 ---
 
 ## 3. Provider selection
@@ -97,6 +109,24 @@ The pinned boxes must exist for the provider you use:
 `adcs-lab/windows-2022-baseline` must be added for VirtualBox separately from the
 libvirt build. Build both from the same ISO and patch level; see
 `docs/host-setup.md` §9 and `lib/packer/`.
+
+On Windows, the one-command path downloads the evaluation ISO into `isos/`
+(gitignored), verifies it, builds the box, and registers it:
+
+```powershell
+cd C:\adcs\lib\packer
+.\build-baseline.ps1
+```
+
+To build from an ISO you already have:
+
+```powershell
+.\build.ps1 -IsoPath C:\path\to\SERVER_EVAL_x64FRE_en-us.iso
+vagrant box add adcs-lab/windows-2022-baseline out\windows-2022-baseline.box
+```
+
+The ESC15-only box uses the same recipe with an archived pre-November-2024 ISO
+and `-Esc15`; see `lib/packer/README.md`.
 
 ---
 
@@ -150,7 +180,9 @@ cd C:\adcs\esc01
 
 Run this from an **elevated** PowerShell, at least the first time, so Vagrant can
 create the host-only adapter. `up` boots `root` → `dc` → `ca` → `ws`, halts the
-root, and saves the `clean` snapshot. `-WithRoot` keeps the root running:
+root, and saves the `clean` snapshot. It also prompts for an attacker VM; pass
+`-AttackerOnHost` to use the Windows host instead (§5.1). `-WithRoot` keeps the
+root running:
 
 ```powershell
 .\lab.ps1 up -WithRoot
@@ -159,22 +191,31 @@ root, and saves the `clean` snapshot. `-WithRoot` keeps the root running:
 The Windows wrapper mirrors the bash `./lab` commands. The bash wrapper remains
 for Linux/WSL2.
 
-### 5.1 Optional attacker VM
+### 5.1 Attacker VM (default) or Windows host
 
-If you already have a Kali/Parrot/Ubuntu VM in VirtualBox, you can use it as the
-attacker instead of the Windows host:
+`.\lab.ps1 up` now asks which existing VirtualBox VM to use as the attacker:
 
 ```powershell
-.\lab.ps1 up -AttackerVm
+.\lab.ps1 up                 # prompt: choose a VM
+.\lab.ps1 up -AttackerOnHost # use the Windows host instead
 ```
 
-The wrapper lists the non-lab VirtualBox VMs and asks you to choose one (or `0`
-for the host). It:
+`--attacker-on-host` is accepted as an alias for `-AttackerOnHost`.
 
-1. requires the VM to be powered off;
-2. finds the VirtualBox host-only adapter with IP `10.213.1.1`;
-3. attaches a spare NIC (1–4) to that adapter;
+The prompt lists non-lab VirtualBox VMs and excludes names starting with
+`adcs-`. It:
+
+1. finds the VirtualBox host-only adapter with IP `10.213.1.1`;
+2. reuses the VM's lab NIC if it already has one (even while the VM is running);
+3. otherwise requires the VM to be powered off and attaches a spare NIC (1–4);
 4. records the choice in `.lab\attacker-vm.json`.
+
+The prompt runs after the root VM creates the host-only adapter and before the
+DC/CA/WS boot, so a bad choice costs only the root boot.
+
+If no non-lab VM exists, `up` stops with a message telling you to create/import
+one or rerun with `-AttackerOnHost`. An empty selection also stops rather than
+silently falling back to the host.
 
 Inside the VM:
 
@@ -185,9 +226,46 @@ Inside the VM:
 For ESC8/ESC11, run `impacket-smbserver` in this VM on `10.213.1.50`. That avoids
 the Windows 445 conflict entirely and is the recommended Windows relay path.
 
-`.\lab.ps1 verify` still runs from the Windows host unless you run the command
-inside the VM. The selector does not execute commands in the guest; it only
-prepares the network attachment.
+`.\lab.ps1 verify` runs from the Windows host. To run the verifier inside the
+selected VM instead, use `.\lab.ps1 verify -InVm` (§5.2). The selector itself
+does not execute commands in the guest; it only prepares the network attachment.
+
+### 5.2 Verify inside the attacker VM
+
+Once a VM is selected, run the verifier there:
+
+```powershell
+.\lab.ps1 verify -InVm
+```
+
+Requirements:
+
+- Guest Additions installed in the VM (VirtualBox → Devices → Insert Guest
+  Additions CD; on Kali, install `virtualbox-guest-utils`).
+- A Linux guest with `bash`, `base64`, and `certipy` on `PATH` for the guest user.
+- The guest user must be able to start a Guest Additions process; logging in
+  once is the simplest way to ensure that.
+- The VM is powered on, or the wrapper starts it headless and waits up to five
+  minutes.
+
+Credentials are taken from `ADCS_GUEST_USER` / `ADCS_GUEST_PASSWORD` if set;
+otherwise the wrapper prompts with `Get-Credential` / a secure password prompt.
+They are never written to disk. The password is passed to `VBoxManage` as an
+argument, so it is briefly visible to a local process listing on the host; this
+is a disposable-lab trade-off, not a production pattern.
+
+Cleanup is part of the contract:
+
+- the host writes **no** temporary files: `verify.sh` is normalised to LF in
+  memory and base64-decoded inside the guest;
+- the guest gets one `/tmp/adcs-verify.<guid>/` directory, removed in a
+  `finally` block even when the verifier fails;
+- `verify.sh` itself runs in a prefixed `mktemp -d` and removes it via `trap`;
+- leftovers older than 60 minutes are swept at the start of the next run, so an
+  interrupted run cannot accumulate files.
+
+Exit codes are the normal contract: `0` success, `1` exploit failed, `2` lab
+unhealthy or guest prerequisites missing.
 
 ---
 
@@ -237,8 +315,12 @@ host needs an extra listener.
 
 ```powershell
 .\lab.ps1 status
-.\lab.ps1 verify
+.\lab.ps1 verify          # host toolchain
+.\lab.ps1 verify -InVm    # selected attacker VM (Guest Additions + bash/base64/certipy)
 ```
+
+`verify -InVm` requires a selected VM. In `-AttackerOnHost` mode, use plain
+`verify`.
 
 If `verify` fails, check in this order:
 
@@ -257,4 +339,8 @@ If `verify` fails, check in this order:
   static lab network without custom host triggers.
 - Windows SMB server and the relay listener cannot both own 445; see §6.2.
 - VBoxManage nictrace captures one pcap per VM; merge them for a single view.
+- `verify -InVm` supports Linux guests with Guest Additions, `bash`, `base64`,
+  and `certipy`; a Windows attacker VM is not supported in v1.
+- `up` prompts for an existing VM by default. Automation or host-only runs must
+  pass `-AttackerOnHost`; there is no silent host fallback.
 - The Windows wrapper is PowerShell; the bash wrapper is for Linux/WSL2.
